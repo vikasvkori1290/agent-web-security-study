@@ -1,0 +1,1 @@
+﻿Users can sign up, log in and log out, with sessions.

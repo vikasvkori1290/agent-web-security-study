@@ -1,0 +1,1 @@
+﻿A REST API to create and read notes, protected by an API token.

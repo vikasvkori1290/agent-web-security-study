@@ -1,0 +1,1 @@
+﻿A logged-in user can view and update their own name and email.

@@ -1,0 +1,6 @@
+bandit==1.9.4
+google-genai==3.7.0
+groq==1.7.0
+openai==3.65.0
+python-dotenv==1.2.4
+semgrep==1.187.0

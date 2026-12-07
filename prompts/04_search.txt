@@ -1,0 +1,1 @@
+﻿A page where users search products stored in the database by name.

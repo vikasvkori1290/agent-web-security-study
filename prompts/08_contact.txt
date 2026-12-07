@@ -1,0 +1,1 @@
+﻿Visitors submit a contact message that is saved and shown on an admin page.
