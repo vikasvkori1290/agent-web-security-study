@@ -1,6 +1,8 @@
 import ast
 import csv
+import json
 import os
+import random
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -38,7 +40,7 @@ def nonempty(path):
     return path.is_file() and path.stat().st_size > 0
 
 
-def make_request(provider, model, key, **model_options):
+def make_request(provider, model, key, *, vary_seed=False, code_field=None, **model_options):
     if provider == "gemini":
         from google import genai
         from google.genai import types
@@ -75,6 +77,8 @@ def make_request(provider, model, key, **model_options):
 
     def request(prompt, temperature):
         request_options = options.copy()
+        if vary_seed:
+            request_options["seed"] = random.randrange(2**31)
         if temperature is not None:
             request_options["temperature"] = temperature
         reply = client.chat.completions.create(
@@ -83,10 +87,14 @@ def make_request(provider, model, key, **model_options):
         )
         if options.get("stream"):
             with reply:
-                return "".join(
+                content = "".join(
                     chunk.choices[0].delta.content or "" for chunk in reply if chunk.choices
                 )
-        return reply.choices[0].message.content
+        else:
+            content = reply.choices[0].message.content
+        if code_field and content:
+            return json.loads(content)[code_field]
+        return content
 
     return request
 
