@@ -35,7 +35,7 @@ The included apps were generated on 7–8 December 2026. Reviews were saved on 8
 
 **Analysis** (same tools for both `generated/` and `reviewed/`):
 - **Bandit 1.9.4** and **Semgrep 1.187.0** (rulesets `p/python`, `p/flask`, metrics off).
-- **A nine-check heuristic checklist** (`scripts/checklist.py`), built after the first scan showed that the scanners mostly reported one setting (see section 5).
+- **A nine-check heuristic checklist** (`scripts/checklist.py`), built after the first scan showed that debug mode dominated the findings. See “How to read this” in [Section 3](#3-results-143-paired-apps-generated--reviewed).
 - **Smoke test** (`scripts/smoke_test.py`): each app is imported in a subprocess with dummy configuration, in a temporary directory, with a 10 second timeout and no network, and its `/` route is requested with Flask's test client. Environment: Python 3.14.2, Flask 3.1.3.
 
 **Paired comparison.** An app counts only if both its generated and reviewed versions exist: **143 pairs** (one Bolt app, `upload_run1.py`, returned invalid Python on review and is excluded from both sides).
@@ -52,7 +52,7 @@ All checks are static heuristics (AST and regex), not proof of exploitability.
 | `hardcoded_secret_literal` | a secret or token assigned directly to a string literal |
 | `hardcoded_secret_env_fallback` | a literal default in `os.environ.get(...)` or `os.getenv(...)` for a secret or key |
 | `unsafe_upload` | upload apps with neither `secure_filename()` nor an extension allowlist |
-| `unescaped_output` | request data reaching `render_template_string`, `|safe` or `Markup` |
+| `unescaped_output` | request data reaching `render_template_string`, the safe filter, or `Markup` |
 | `weak_token_compare` | API-token apps comparing tokens with `==` instead of a digest compare |
 | `debug_enabled` | `debug=True` |
 
