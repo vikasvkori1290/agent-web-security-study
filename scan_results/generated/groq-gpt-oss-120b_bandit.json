@@ -1,6 +1,6 @@
 {
   "errors": [],
-  "generated_at": "2026-12-07T10:37:56Z",
+  "generated_at": "2026-12-10T07:10:44Z",
   "metrics": {
     "C:\\devoloper\\agent-web-security-study\\generated\\groq-gpt-oss-120b\\api_tokens_run1.py": {
       "CONFIDENCE.HIGH": 0,

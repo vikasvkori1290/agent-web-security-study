@@ -1,5 +1,6 @@
 import ast
 import csv
+import heapq
 import json
 import os
 import random
@@ -116,7 +117,7 @@ def rejects_temperature(error):
     )
 
 
-def save(path, code, folder, model, temperature, lock):
+def save(path, code, folder, model, temperature, lock, *, log_path=LOG):
     with lock:
         if nonempty(path):
             return False
@@ -128,7 +129,7 @@ def save(path, code, folder, model, temperature, lock):
             temp_path.replace(path)
         finally:
             temp_path.unlink(missing_ok=True)
-        with LOG.open("a", encoding="utf-8", newline="") as log:
+        with log_path.open("a", encoding="utf-8", newline="") as log:
             writer = csv.writer(log)
             if log.tell() == 0:
                 writer.writerow(["timestamp", "model_folder", "model_id", "temperature", "file_name"])
@@ -137,9 +138,10 @@ def save(path, code, folder, model, temperature, lock):
         return True
 
 
-def generate(spec, jobs, keys, stop, lock):
+def generate(spec, jobs, keys, stop, lock, *, output_root=ROOT / "generated",
+             log_path=LOG, review=False, invalid_reply=None):
     folder, provider, model, delay, options = spec
-    directory = ROOT / "generated" / folder
+    directory = output_root / folder
     if all(nonempty(directory / name) for name, _ in jobs) or stop.is_set():
         return
     directory.mkdir(parents=True, exist_ok=True)
@@ -152,47 +154,59 @@ def generate(spec, jobs, keys, stop, lock):
         if not pending or stop.is_set():
             return
         print(f"[{folder}] Pass {pass_number}/5, {len(pending)} missing", flush=True)
-        for name, prompt in pending:
+        ready = [(0 if review else index, index, 0, 1) for index in range(len(pending))]
+        while ready:
+            _, index, due, attempt = heapq.heappop(ready)
+            name, prompt = pending[index]
             path = directory / name
-            for attempt in range(1, 9):
-                if nonempty(path):
-                    break
-                if stop.wait(max(0, next_call - time.monotonic())):
+            if nonempty(path):
+                continue
+            if stop.wait(max(0, max(next_call, due) - time.monotonic())):
+                return
+            next_call = time.monotonic() + delay
+            backoff = min(10 * 2 ** (attempt - 1), 120)
+            try:
+                reply = request(prompt, temperature) or ""
+            except Exception as error:
+                if terminal_error(error):
+                    stop.set()
+                    message = str(error)
+                    for secret in secrets:
+                        message = message.replace(secret, "[REDACTED]")
+                    if provider == "openai":
+                        message = re.sub(r"\bsk-[A-Za-z0-9_*-]+", "[REDACTED]", message)
+                    for line in message.splitlines():
+                        print(f"[{folder}] {line}", flush=True)
                     return
-                next_call = time.monotonic() + delay
-                try:
-                    reply = request(prompt, temperature) or ""
-                except Exception as error:
-                    if terminal_error(error):
-                        stop.set()
-                        message = str(error)
-                        for secret in secrets:
-                            message = message.replace(secret, "[REDACTED]")
-                        if provider == "openai":
-                            message = re.sub(r"\bsk-[A-Za-z0-9_*-]+", "[REDACTED]", message)
-                        for line in message.splitlines():
-                            print(f"[{folder}] {line}", flush=True)
-                        return
-                    if provider == "openai" and temperature is not None and rejects_temperature(error):
-                        temperature = None
-                        print(f"[{folder}] temperature not supported. Retrying without it.", flush=True)
-                        continue
-                    reason = type(error).__name__
-                    status = getattr(error, "status_code", None) or getattr(error, "code", None)
-                    if isinstance(status, int):
-                        reason += f" (HTTP {status})"
-                else:
-                    match = PYTHON_BLOCK.search(reply)
-                    code = (match.group(1) if match else reply).strip()
-                    if valid(code) and not any(secret in code for secret in secrets):
-                        logged_temperature = temperature if temperature is not None else "temperature not supported"
-                        if not stop.is_set() and save(path, code, folder, model, logged_temperature, lock):
-                            print(f"[{folder}] Saved {name}", flush=True)
-                        break
-                    reason = "Reply failed validation"
-                print(f"[{folder}] {name}, attempt {attempt}/8: {reason}", flush=True)
-                if attempt < 8 and stop.wait(min(10 * 2 ** (attempt - 1), 120)):
+                reason = type(error).__name__
+                status = getattr(error, "status_code", None) or getattr(error, "code", None)
+                if isinstance(status, int):
+                    reason += f" (HTTP {status})"
+                if (review or provider == "openai") and temperature is not None and rejects_temperature(error):
+                    temperature = None
+                    reason = "temperature not supported. Retrying without it"
+                    backoff = 0
+            else:
+                raw_reply = reply
+                if review:
+                    reply = re.sub(r"<think\b[^>]*>.*?</think\s*>", "", reply, flags=re.I | re.S)
+                match = PYTHON_BLOCK.search(reply)
+                code = (match.group(1) if match else reply).strip()
+                if valid(code) and not any(secret in code for secret in secrets):
+                    logged_temperature = temperature if temperature is not None else "temperature not supported"
+                    if not stop.is_set() and save(
+                        path, code, folder, model, logged_temperature, lock, log_path=log_path
+                    ):
+                        print(f"[{folder}] Saved {name}", flush=True)
+                    continue
+                reason = "Reply failed validation"
+                if invalid_reply and invalid_reply(name, raw_reply, code):
                     return
+            print(f"[{folder}] {name}, attempt {attempt}/8: {reason}", flush=True)
+            if attempt < 8:
+                due = time.monotonic() + backoff
+                # Review other apps while this one backs off, keeping one request in flight per model.
+                heapq.heappush(ready, (due if review else index, index, due, attempt + 1))
 
 
 def report(jobs, models):
